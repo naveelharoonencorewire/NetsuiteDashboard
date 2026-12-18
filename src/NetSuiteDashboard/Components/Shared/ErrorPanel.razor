@@ -1,0 +1,32 @@
+@if (Error is not null)
+{
+    <div class="alert alert-error">
+        <b>Could not load data from NetSuite.</b>
+        <div>@Message</div>
+        @if (Error is NetSuiteException { Query: { } sql } && ShowSql)
+        {
+            <details>
+                <summary class="small">Query</summary>
+                <pre>@sql</pre>
+            </details>
+        }
+        @if (Error is NetSuiteException { Status: null } || Error is NetSuiteException { Status: System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden })
+        {
+            <div class="small" style="margin-top:.4rem">Check the settings on the <a href="connection">Connection</a> page.</div>
+        }
+    </div>
+}
+
+@code {
+    [Parameter] public Exception? Error { get; set; }
+    [Parameter] public bool ShowSql { get; set; } = true;
+
+    private string Message => Error switch
+    {
+        NetSuiteException ns => ns.Message,
+        HttpRequestException http => $"Network error reaching NetSuite: {http.Message}",
+        TaskCanceledException => "NetSuite did not answer in time. Try a narrower date range.",
+        null => "",
+        _ => Error.Message,
+    };
+}

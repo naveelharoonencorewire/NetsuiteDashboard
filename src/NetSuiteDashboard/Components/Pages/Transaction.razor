@@ -1,0 +1,133 @@
+@page "/t/{Id:long}"
+@inherits DashboardPage
+@inject IOptionsMonitor<NetSuiteOptions> Options
+
+<PageTitle>@(_d?.Header.Number ?? "Transaction") · NetSuite Dashboard</PageTitle>
+
+<ErrorPanel Error="Error" />
+
+@if (Loading)
+{
+    <div class="loading">Loading transaction…</div>
+}
+else if (_d is null && Error is null)
+{
+    <h1>Transaction not found</h1>
+    <p class="muted">Internal ID @Id does not exist or the integration role cannot see it.</p>
+}
+else if (_d is not null)
+{
+    var h = _d.Header;
+    <div class="page-head">
+        <div>
+            <div class="muted small">@h.TypeName</div>
+            <h1>@(string.IsNullOrEmpty(h.Number) ? $"#{h.Id}" : h.Number) <span class="badge">@h.Status</span></h1>
+            <div class="muted small">@h.Counterparty</div>
+        </div>
+        <div style="display:flex;gap:.5rem">
+            <button class="btn" onclick="history.back()">← Back</button>
+            <a class="btn btn-primary" target="_blank" rel="noopener"
+               href="@($"{Options.CurrentValue.UiBaseUrl}/app/accounting/transactions/transaction.nl?id={h.Id}")">Open in NetSuite ↗</a>
+        </div>
+    </div>
+
+    <div class="grid grid-kpi">
+        <KpiCard Label="Total" Value="@($"{Fmt.Money(h.Total)} {h.Currency}")" />
+        @if (h.OpenAmount != 0)
+        {
+            <KpiCard Label="Open balance" Value="@($"{Fmt.Money(h.OpenAmount)} {h.Currency}")" />
+        }
+        <KpiCard Label="Date" Value="@Fmt.Date(h.Date)" Sub="@(h.DueDate is null ? null : $"Due {Fmt.Date(h.DueDate)}")" />
+        <KpiCard Label="Lines" Value="@Fmt.Number((long)_d.Lines.Count)" />
+    </div>
+
+    <div class="grid grid-2" style="margin-top:1rem">
+        <div class="card">
+            <h2>Details</h2>
+            <dl class="dl">
+                <dt>Subsidiary</dt><dd>@h.Subsidiary</dd>
+                <dt>Location</dt><dd>@Or(h.Location)</dd>
+                <dt>Department</dt><dd>@Or(h.Department)</dd>
+                <dt>Terms</dt><dd>@Or(h.Terms)</dd>
+                <dt>Currency</dt><dd>@h.Currency @(h.ExchangeRate != 1 ? $"(rate {h.ExchangeRate:0.####})" : "")</dd>
+                <dt>Form</dt><dd>@Or(h.Form)</dd>
+                <dt>Other ref / PO #</dt><dd>@Or(h.OtherRef)</dd>
+                <dt>Ship date</dt><dd>@Or(Fmt.Date(h.ShipDate))</dd>
+                <dt>Ship method</dt><dd>@Or(h.ShipMethod)</dd>
+                <dt>Created from</dt>
+                <dd>@if (h.CreatedFromId is long cf) { <a href="@($"t/{cf}")">@h.CreatedFrom</a> } else { <span class="muted">—</span> }</dd>
+                <dt>Memo</dt><dd>@Or(h.Memo)</dd>
+                <dt>Created</dt><dd>@h.CreatedDate @(string.IsNullOrEmpty(h.CreatedBy) ? "" : "by " + h.CreatedBy)</dd>
+                <dt>Last modified</dt><dd>@h.LastModified</dd>
+            </dl>
+        </div>
+        <div class="card">
+            <h2>Related transactions</h2>
+            @if (_d.Related.Count == 0)
+            {
+                <div class="muted">No linked transactions.</div>
+            }
+            else
+            {
+                <table class="data">
+                    <thead><tr><th>Transaction</th><th>Date</th><th>Link</th><th class="num">Amount</th></tr></thead>
+                    <tbody>
+                        @foreach (var r in _d.Related)
+                        {
+                            <tr>
+                                <td><a href="@($"t/{r.Id}")">@r.Type @r.Number</a><div class="small muted">@r.Status</div></td>
+                                <td style="white-space:nowrap">@Fmt.Date(r.Date)</td>
+                                <td class="small">@r.Relation</td>
+                                <td class="num">@(r.Amount == 0 ? "—" : Fmt.Money(r.Amount))</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+        </div>
+    </div>
+
+    <div class="card" style="margin-top:1rem">
+        <h2>Lines</h2>
+        <div class="table-wrap">
+            <table class="data">
+                <thead>
+                    <tr><th>#</th><th>Item</th><th>Description</th><th>Location</th><th class="num">Qty</th>
+                        <th class="num">Fulfilled / Rcvd</th><th class="num">Billed</th><th class="num">Rate</th><th class="num">Amount</th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var l in _d.Lines)
+                    {
+                        <tr>
+                            <td class="muted">@l.Line</td>
+                            <td>@l.Item</td>
+                            <td class="small">@l.Description</td>
+                            <td class="small">@l.Location</td>
+                            <td class="num">@Fmt.Number(l.Quantity)</td>
+                            <td class="num">@(l.QuantityFulfilled is decimal qf ? Fmt.Number(Math.Abs(qf)) : "")</td>
+                            <td class="num">@(l.QuantityBilled is decimal qb ? Fmt.Number(Math.Abs(qb)) : "")</td>
+                            <td class="num">@(l.Rate is decimal rt ? rt.ToString("#,0.####") : "")</td>
+                            <td class="num">@Fmt.Money(l.Amount)</td>
+                        </tr>
+                    }
+                </tbody>
+                <tfoot>
+                    <tr><td colspan="8">Total of lines</td><td class="num">@Fmt.Money(_d.Lines.Sum(l => l.Amount))</td></tr>
+                </tfoot>
+            </table>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public long Id { get; set; }
+
+    private TransactionDetail? _d;
+
+    protected override bool UsesSharedFilter => false;
+
+    protected override async Task LoadAsync(CancellationToken ct) => _d = await Svc.GetDetailAsync(Id, ct);
+
+    private static MarkupString Or(string? v) =>
+        new(string.IsNullOrWhiteSpace(v) ? "<span class=\"muted\">—</span>" : System.Net.WebUtility.HtmlEncode(v));
+}

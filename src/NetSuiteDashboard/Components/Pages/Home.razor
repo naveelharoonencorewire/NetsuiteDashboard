@@ -1,0 +1,115 @@
+@page "/"
+@inherits DashboardPage
+
+<PageTitle>Overview · NetSuite Dashboard</PageTitle>
+
+<div class="page-head">
+    <div>
+        <h1>Overview</h1>
+        <div class="muted small">All amounts in base currency. @Fmt.Date(State.Filter.From) – @Fmt.Date(State.Filter.To)</div>
+    </div>
+</div>
+
+<FilterBar />
+<ErrorPanel Error="Error" />
+
+<div class="grid grid-kpi">
+    <KpiCard Label="Sales orders" Loading="Loading" Value="@Compact("sales-orders")" Sub="@CountText("sales-orders")" />
+    <KpiCard Label="Invoiced" Loading="Loading" Value="@Fmt.Compact(Sum(InvoiceLike, s => s.Amount))" Sub="@($"{Fmt.Number(Sum(InvoiceLike, s => s.Count))} documents")" />
+    <KpiCard Label="Open receivables (in range)" Loading="Loading" Value="@Fmt.Compact(Sum(InvoiceLike, s => s.OpenAmount))" Sub="Unpaid on invoices dated in range" />
+    <KpiCard Label="Return authorizations" Loading="Loading" Value="@Compact("return-authorizations")" Sub="@CountText("return-authorizations")" />
+    <KpiCard Label="Credit memos" Loading="Loading" Value="@Compact("credit-memos")" Sub="@CountText("credit-memos")" />
+    <KpiCard Label="Purchase orders" Loading="Loading" Value="@Compact("purchase-orders")" Sub="@CountText("purchase-orders")" />
+    <KpiCard Label="Open payables (in range)" Loading="Loading" Value="@Fmt.Compact(Sum(BillLike, s => s.OpenAmount))" Sub="Unpaid on bills dated in range" />
+</div>
+
+<div class="card" style="margin-top:1rem">
+    <h2>Monthly volume</h2>
+    @if (Loading)
+    {
+        <div class="skeleton" style="height:280px"></div>
+    }
+    else if (_trendLabels.Count == 0)
+    {
+        <div class="muted">No activity in this range.</div>
+    }
+    else
+    {
+        <Chart Labels="_trendLabels" Series="_trendSeries" AriaLabel="Monthly amount by transaction type" />
+    }
+</div>
+
+@foreach (var group in Svc.Catalog.Grouped())
+{
+    <h3>@group.Key</h3>
+    <div class="grid grid-tiles">
+        @foreach (var m in group)
+        {
+            var s = Get(m.Key);
+            <a class="card tile @(s.Count == 0 && !Loading ? "empty" : null)" href="@($"m/{m.Key}")">
+                <div class="tile-title">@m.Title</div>
+                @if (Loading)
+                {
+                    <div class="skeleton" style="width:60%"></div>
+                }
+                else
+                {
+                    <div class="tile-row"><span>Records</span><b>@Fmt.Number(s.Count)</b></div>
+                    @if (m.HasAmount)
+                    {
+                        <div class="tile-row"><span>Amount</span><b>@Fmt.Compact(s.Amount)</b></div>
+                    }
+                    @if (m.HasOpenBalance)
+                    {
+                        <div class="tile-row"><span>Open</span><b>@Fmt.Compact(s.OpenAmount)</b></div>
+                    }
+                }
+            </a>
+        }
+    </div>
+}
+
+@code {
+    // Series shown on the trend chart, each with a fixed palette slot.
+    private static readonly (string Key, int Slot)[] TrendModules = [("sales-orders", 0), ("invoices", 1), ("purchase-orders", 2)];
+
+    private IReadOnlyDictionary<string, ModuleSummary> _summary = new Dictionary<string, ModuleSummary>();
+    private List<string> _trendLabels = [];
+    private List<ChartSeries> _trendSeries = [];
+
+    private IEnumerable<ModuleDefinition> InvoiceLike =>
+        Svc.Catalog.All.Where(m => m.Counterparty == CounterpartyKind.Customer && m.HasOpenBalance && m.HasDueDate);
+
+    private IEnumerable<ModuleDefinition> BillLike =>
+        Svc.Catalog.All.Where(m => m.Counterparty == CounterpartyKind.Vendor && m.HasOpenBalance && m.HasDueDate);
+
+    protected override async Task LoadAsync(CancellationToken ct)
+    {
+        var f = State.Filter;
+        var summaryTask = Svc.GetOverviewAsync(f, ct);
+        var trendTask = Svc.GetOverviewTrendAsync(TrendModules.Select(t => t.Key), f, ct);
+        await Task.WhenAll(summaryTask, trendTask);
+
+        _summary = summaryTask.Result;
+        var points = trendTask.Result;
+        _trendLabels = points.Select(p => p.Period).Distinct().Order().ToList();
+        _trendSeries = TrendModules
+            .Where(t => Svc.Catalog.Find(t.Key) is not null)
+            .Select(t =>
+            {
+                var byPeriod = points.Where(p => p.Series == t.Key).ToDictionary(p => p.Period);
+                return new ChartSeries(
+                    Svc.Catalog.Find(t.Key)!.Title,
+                    _trendLabels.Select(l => byPeriod.TryGetValue(l, out var p) ? p.Amount : 0m).ToList(),
+                    _trendLabels.Select(l => byPeriod.TryGetValue(l, out var p) ? p.Count : 0L).ToList(),
+                    t.Slot);
+            }).ToList();
+        _trendLabels = _trendLabels.Select(Fmt.Month).ToList();
+    }
+
+    private ModuleSummary Get(string key) => _summary.TryGetValue(key, out var s) ? s : new ModuleSummary(key, 0, 0, 0);
+    private string Compact(string key) => Fmt.Compact(Get(key).Amount);
+    private string CountText(string key) => $"{Fmt.Number(Get(key).Count)} documents";
+    private decimal Sum(IEnumerable<ModuleDefinition> modules, Func<ModuleSummary, decimal> pick) => modules.Sum(m => pick(Get(m.Key)));
+    private long Sum(IEnumerable<ModuleDefinition> modules, Func<ModuleSummary, long> pick) => modules.Sum(m => pick(Get(m.Key)));
+}

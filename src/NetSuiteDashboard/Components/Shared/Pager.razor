@@ -1,0 +1,26 @@
+<div class="pager">
+    <span class="muted small">
+        @if (Total == 0)
+        {
+            <text>No records</text>
+        }
+        else
+        {
+            <text>@Fmt.Number(Page * PageSize + 1)–@Fmt.Number(Math.Min((long)(Page + 1) * PageSize, Total)) of @Fmt.Number(Total)</text>
+        }
+    </span>
+    <span style="display:flex;gap:.35rem">
+        <button class="btn" disabled="@(Page == 0)" @onclick="() => PageChanged.InvokeAsync(0)">« First</button>
+        <button class="btn" disabled="@(Page == 0)" @onclick="() => PageChanged.InvokeAsync(Page - 1)">‹ Prev</button>
+        <button class="btn" disabled="@(Page + 1 >= PageCount)" @onclick="() => PageChanged.InvokeAsync(Page + 1)">Next ›</button>
+    </span>
+</div>
+
+@code {
+    [Parameter] public int Page { get; set; }
+    [Parameter] public int PageSize { get; set; }
+    [Parameter] public int Total { get; set; }
+    [Parameter] public EventCallback<int> PageChanged { get; set; }
+
+    private int PageCount => PageSize == 0 ? 0 : (int)Math.Ceiling(Total / (double)PageSize);
+}

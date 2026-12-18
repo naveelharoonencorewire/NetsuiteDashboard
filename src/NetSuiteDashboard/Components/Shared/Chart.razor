@@ -1,0 +1,56 @@
+@using System.Text.Json
+@inject IJSRuntime JS
+@implements IAsyncDisposable
+
+<div class="chart-box" style="height:@(Height)px">
+    <canvas id="@_id" role="img" aria-label="@AriaLabel"></canvas>
+</div>
+
+@code {
+    /// <summary>bar or line.</summary>
+    [Parameter] public string Type { get; set; } = "bar";
+    [Parameter] public IReadOnlyList<string> Labels { get; set; } = [];
+    [Parameter] public IReadOnlyList<ChartSeries> Series { get; set; } = [];
+    [Parameter] public int Height { get; set; } = 280;
+    [Parameter] public bool Horizontal { get; set; }
+    [Parameter] public bool Stacked { get; set; }
+    [Parameter] public bool Money { get; set; } = true;
+    /// <summary>"categorical" (default) or "ordinal" (light→dark blue, for ordered buckets).</summary>
+    [Parameter] public string Palette { get; set; } = "categorical";
+    [Parameter] public string? AriaLabel { get; set; }
+
+    private readonly string _id = "chart-" + Guid.NewGuid().ToString("N")[..10];
+    private string? _rendered;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        var config = new
+        {
+            type = Type,
+            labels = Labels,
+            series = Series.Select(s => new { label = s.Label, values = s.Values, counts = s.Counts, slot = s.Slot }),
+            horizontal = Horizontal,
+            stacked = Stacked,
+            money = Money,
+            palette = Palette,
+        };
+        var json = JsonSerializer.Serialize(config);
+        if (json == _rendered) return;
+        _rendered = json;
+        try
+        {
+            await JS.InvokeVoidAsync("nsCharts.render", _id, config);
+        }
+        catch (JSDisconnectedException)
+        {
+            // circuit gone
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        try { await JS.InvokeVoidAsync("nsCharts.destroy", _id); }
+        catch (JSDisconnectedException) { }
+        catch (InvalidOperationException) { }
+    }
+}

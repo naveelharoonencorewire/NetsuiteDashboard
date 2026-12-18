@@ -1,0 +1,97 @@
+@inject FilterState State
+@inject DashboardService Svc
+@inject TimeProvider Time
+@implements IDisposable
+
+<div class="filters">
+    <div class="seg" role="group" aria-label="Date range">
+        @foreach (var (key, label) in Presets)
+        {
+            <button class="@(State.Preset == key ? "on" : null)" @onclick="() => ApplyPreset(key)">@label</button>
+        }
+    </div>
+    <input type="date" value="@State.Filter.From.ToString("yyyy-MM-dd")" @onchange="e => SetDate(e, isFrom: true)" aria-label="From date" />
+    <span class="muted">to</span>
+    <input type="date" value="@State.Filter.To.ToString("yyyy-MM-dd")" @onchange="e => SetDate(e, isFrom: false)" aria-label="To date" />
+
+    @if (_subsidiaries.Count > 1)
+    {
+        <select value="@(State.Filter.SubsidiaryId?.ToString() ?? "")" @onchange="SetSubsidiary" aria-label="Subsidiary">
+            <option value="">All subsidiaries</option>
+            @foreach (var s in _subsidiaries)
+            {
+                <option value="@s.Id">@s.Name</option>
+            }
+        </select>
+    }
+
+    @if (Statuses is not null)
+    {
+        <select value="@(Status ?? "")" @onchange="e => StatusChanged.InvokeAsync(NullIfEmpty(e.Value))" aria-label="Status">
+            <option value="">All statuses</option>
+            @foreach (var s in Statuses)
+            {
+                <option value="@s.Code">@s.Name (@Fmt.Number(s.Count))</option>
+            }
+        </select>
+    }
+
+    @if (SearchChanged.HasDelegate)
+    {
+        <input type="search" placeholder="Number, name or PO #" value="@Search" style="min-width:220px"
+               @onchange="e => SearchChanged.InvokeAsync(NullIfEmpty(e.Value))" aria-label="Search" />
+    }
+
+    @ChildContent
+</div>
+
+@code {
+    [Parameter] public IReadOnlyList<StatusSlice>? Statuses { get; set; }
+    [Parameter] public string? Status { get; set; }
+    [Parameter] public EventCallback<string?> StatusChanged { get; set; }
+    [Parameter] public string? Search { get; set; }
+    [Parameter] public EventCallback<string?> SearchChanged { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    private static readonly (string Key, string Label)[] Presets =
+        [("30d", "30 days"), ("90d", "90 days"), ("ytd", "Year to date"), ("12m", "12 months")];
+
+    private IReadOnlyList<LookupItem> _subsidiaries = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        State.Changed += OnChanged;
+        try { _subsidiaries = await Svc.GetSubsidiariesAsync(); }
+        catch { _subsidiaries = []; } // a failing lookup must not break the page; the page shows its own error
+    }
+
+    private void OnChanged() => _ = InvokeAsync(StateHasChanged);
+
+    private void ApplyPreset(string key)
+    {
+        var today = DateOnly.FromDateTime(Time.GetLocalNow().Date);
+        var from = key switch
+        {
+            "30d" => today.AddDays(-29),
+            "90d" => today.AddDays(-89),
+            "12m" => new DateOnly(today.Year, today.Month, 1).AddMonths(-11),
+            _ => new DateOnly(today.Year, 1, 1),
+        };
+        State.Set(State.Filter with { From = from, To = today }, key);
+    }
+
+    private void SetDate(ChangeEventArgs e, bool isFrom)
+    {
+        if (!DateOnly.TryParse(e.Value?.ToString(), CultureInfo.InvariantCulture, out var d)) return;
+        var f = isFrom ? State.Filter with { From = d } : State.Filter with { To = d };
+        if (f.From > f.To) f = f with { From = f.To, To = f.From };
+        State.Set(f, "custom");
+    }
+
+    private void SetSubsidiary(ChangeEventArgs e) =>
+        State.Set(State.Filter with { SubsidiaryId = int.TryParse(e.Value?.ToString(), out var id) ? id : null }, State.Preset);
+
+    private static string? NullIfEmpty(object? v) => string.IsNullOrWhiteSpace(v?.ToString()) ? null : v!.ToString()!.Trim();
+
+    public void Dispose() => State.Changed -= OnChanged;
+}

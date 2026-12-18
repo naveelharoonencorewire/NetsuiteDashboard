@@ -1,0 +1,92 @@
+@page "/aging/ar"
+@page "/aging/ap"
+@inherits DashboardPage
+@inject NavigationManager Nav
+
+<PageTitle>@Title · NetSuite Dashboard</PageTitle>
+
+<div class="page-head">
+    <div>
+        <h1>@Title</h1>
+        <div class="muted small">Open @(_receivables ? "invoices" : "vendor bills") by days past due, as of today · base currency · all dates</div>
+    </div>
+</div>
+
+<FilterBar />
+<div class="alert alert-info small">Aging covers every open document regardless of the date range above; only the subsidiary filter applies.</div>
+<ErrorPanel Error="Error" />
+
+<div class="grid grid-kpi">
+    <KpiCard Label="Total open" Loading="Loading" Value="@Fmt.Compact(_totals.Total)" Title="@Fmt.Money(_totals.Total)" />
+    <KpiCard Label="Current" Loading="Loading" Value="@Fmt.Compact(_totals.Current)" />
+    <KpiCard Label="1–30 days" Loading="Loading" Value="@Fmt.Compact(_totals.Days1To30)" />
+    <KpiCard Label="31–60 days" Loading="Loading" Value="@Fmt.Compact(_totals.Days31To60)" />
+    <KpiCard Label="61–90 days" Loading="Loading" Value="@Fmt.Compact(_totals.Days61To90)" />
+    <KpiCard Label="Over 90 days" Loading="Loading" Value="@Fmt.Compact(_totals.Over90)"
+             Sub="@(_totals.Total == 0 ? null : $"{Fmt.Percent(_totals.Over90, _totals.Total)} of open")" />
+</div>
+
+<div class="card" style="margin-top:1rem">
+    <h2>Top 15 @(_receivables ? "customers" : "vendors") by open balance</h2>
+    @if (Loading) { <div class="skeleton" style="height:380px"></div> }
+    else if (_rows.Count == 0) { <div class="muted">Nothing open.</div> }
+    else
+    {
+        var top = _rows.Take(15).ToList();
+        <Chart Height="380" Horizontal="true" Stacked="true" Palette="ordinal" Labels="@top.Select(r => r.Name).ToList()"
+               Series="@([
+                   new ChartSeries("Current", top.Select(r => r.Current).ToList()),
+                   new ChartSeries("1–30", top.Select(r => r.Days1To30).ToList()),
+                   new ChartSeries("31–60", top.Select(r => r.Days31To60).ToList()),
+                   new ChartSeries("61–90", top.Select(r => r.Days61To90).ToList()),
+                   new ChartSeries("90+", top.Select(r => r.Over90).ToList())])" />
+    }
+</div>
+
+<div class="card" style="margin-top:1rem">
+    <h2>Top 100 @(_receivables ? "customers" : "vendors")</h2>
+    <div class="table-wrap">
+        <table class="data">
+            <thead><tr><th>Name</th><th class="num">Current</th><th class="num">1–30</th><th class="num">31–60</th><th class="num">61–90</th><th class="num">90+</th><th class="num">Total</th></tr></thead>
+            <tbody>
+                @foreach (var r in _rows)
+                {
+                    <tr>
+                        <td>@r.Name</td>
+                        <td class="num">@Cell(r.Current)</td><td class="num">@Cell(r.Days1To30)</td><td class="num">@Cell(r.Days31To60)</td>
+                        <td class="num">@Cell(r.Days61To90)</td><td class="num">@Cell(r.Over90)</td><td class="num"><b>@Fmt.Money(r.Total)</b></td>
+                    </tr>
+                }
+            </tbody>
+            @if (!Loading && _rows.Count > 0)
+            {
+                <tfoot>
+                    <tr><td>All @(_receivables ? "customers" : "vendors")</td>
+                        <td class="num">@Fmt.Money(_totals.Current)</td><td class="num">@Fmt.Money(_totals.Days1To30)</td><td class="num">@Fmt.Money(_totals.Days31To60)</td>
+                        <td class="num">@Fmt.Money(_totals.Days61To90)</td><td class="num">@Fmt.Money(_totals.Over90)</td><td class="num">@Fmt.Money(_totals.Total)</td></tr>
+                </tfoot>
+            }
+        </table>
+    </div>
+</div>
+
+@code {
+    private bool _receivables;
+    private AgingRow _totals = new(null, "Total", 0, 0, 0, 0, 0);
+    private IReadOnlyList<AgingRow> _rows = [];
+
+    private string Title => _receivables ? "Accounts Receivable Aging" : "Accounts Payable Aging";
+
+    protected override Task OnParametersSetAsync()
+    {
+        _receivables = Nav.ToBaseRelativePath(Nav.Uri).StartsWith("aging/ar", StringComparison.OrdinalIgnoreCase);
+        return ReloadAsync();
+    }
+
+    protected override async Task LoadAsync(CancellationToken ct)
+    {
+        (_totals, _rows) = await Svc.GetAgingAsync(_receivables, State.Filter.SubsidiaryId, 100, ct);
+    }
+
+    private static string Cell(decimal v) => v == 0 ? "—" : Fmt.Money(v);
+}

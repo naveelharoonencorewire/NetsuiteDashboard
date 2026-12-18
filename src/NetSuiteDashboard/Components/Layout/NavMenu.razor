@@ -1,0 +1,36 @@
+@inject ModuleCatalog Catalog
+@inject IOptionsMonitor<NetSuiteOptions> Options
+
+<nav>
+    <NavLink class="nav-link" href="" Match="NavLinkMatch.All">Overview</NavLink>
+
+    @foreach (var group in Catalog.Grouped())
+    {
+        <div class="nav-group">
+            <div class="nav-group-title">@group.Key</div>
+            @foreach (var m in group)
+            {
+                <NavLink class="nav-link" href="@($"m/{m.Key}")">@m.Title</NavLink>
+            }
+            @if (group.Key == ModuleGroups.Inventory)
+            {
+                <NavLink class="nav-link" href="inventory">Items &amp; Stock</NavLink>
+            }
+        </div>
+    }
+
+    <div class="nav-group">
+        <div class="nav-group-title">Analysis</div>
+        <NavLink class="nav-link" href="aging/ar">AR Aging</NavLink>
+        <NavLink class="nav-link" href="aging/ap">AP Aging</NavLink>
+    </div>
+
+    <div class="nav-group">
+        <div class="nav-group-title">Admin</div>
+        @if (Options.CurrentValue.EnableQueryExplorer)
+        {
+            <NavLink class="nav-link" href="query">Query Explorer</NavLink>
+        }
+        <NavLink class="nav-link" href="connection">Connection</NavLink>
+    </div>
+</nav>

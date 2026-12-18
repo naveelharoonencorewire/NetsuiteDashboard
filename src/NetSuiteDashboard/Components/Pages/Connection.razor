@@ -1,0 +1,102 @@
+@page "/connection"
+@inject IOptionsMonitor<NetSuiteOptions> Options
+@inject NetSuiteTokenProvider Tokens
+@inject SuiteQlClient Client
+@inject CachedQueryService Cache
+@inject ModuleCatalog Catalog
+
+<PageTitle>Connection · NetSuite Dashboard</PageTitle>
+
+<h1>Connection</h1>
+<p class="muted small">SuiteTalk REST · SuiteQL · OAuth 2.0 client credentials (machine-to-machine)</p>
+
+@{ var o = Options.CurrentValue; var problems = o.Validate().ToList(); }
+
+@if (problems.Count > 0)
+{
+    <div class="alert alert-error">
+        <b>Configuration incomplete</b>
+        <ul style="margin:.4rem 0 0">@foreach (var p in problems) { <li>@p</li> }</ul>
+        <div class="small" style="margin-top:.4rem">See README.md, “Set up NetSuite”.</div>
+    </div>
+}
+
+<div class="grid grid-2">
+    <div class="card">
+        <h2>Settings</h2>
+        <dl class="dl">
+            <dt>Account ID</dt><dd>@Or(o.AccountId)</dd>
+            <dt>REST base URL</dt><dd class="mono">@o.ResolvedBaseUrl</dd>
+            <dt>Client ID</dt><dd class="mono">@Mask(o.ClientId)</dd>
+            <dt>Certificate ID</dt><dd class="mono">@Mask(o.CertificateId)</dd>
+            <dt>Private key</dt><dd>@(string.IsNullOrWhiteSpace(o.PrivateKeyPem) ? o.PrivateKeyPath : "(inline PEM)")</dd>
+            <dt>Algorithm</dt><dd>@o.SigningAlgorithm</dd>
+            <dt>Scopes</dt><dd>@string.Join(", ", o.EffectiveScopes)</dd>
+            <dt>Cache</dt><dd>@o.CacheMinutes min · last cleared @Cache.LastClearedAt.ToLocalTime().ToString("g")</dd>
+            <dt>Concurrency</dt><dd>@o.MaxConcurrentRequests parallel requests, @o.MaxRetries retries</dd>
+            <dt>Access token</dt><dd>@(Tokens.ExpiresAt is { } exp ? $"valid until {exp.ToLocalTime():t}" : "none yet")</dd>
+            <dt>Modules</dt><dd>@Catalog.All.Count configured</dd>
+        </dl>
+    </div>
+    <div class="card">
+        <h2>Test</h2>
+        <p class="small muted">Requests a fresh token, then runs a small SuiteQL query.</p>
+        <button class="btn btn-primary" disabled="@(_testing || problems.Count > 0)" @onclick="Test">@(_testing ? "Testing…" : "Test connection")</button>
+        <button class="btn" @onclick="Cache.ClearAll">Clear cache</button>
+
+        @if (_result is not null)
+        {
+            <div class="alert @(_ok ? "alert-info" : "alert-error")" style="margin-top:1rem">@_result</div>
+        }
+        <ErrorPanel Error="_error" ShowSql="false" />
+    </div>
+</div>
+
+<div class="card" style="margin-top:1rem">
+    <h2>Module filters</h2>
+    <p class="small muted">Each module is a SuiteQL condition on the transaction table (<code>t</code>). Change them under <code>Modules</code> in appsettings.json.</p>
+    <table class="data">
+        <thead><tr><th>Key</th><th>Title</th><th>Group</th><th>Filter</th></tr></thead>
+        <tbody>
+            @foreach (var m in Catalog.All)
+            {
+                <tr><td class="mono">@m.Key</td><td>@m.Title</td><td class="small">@m.Group</td><td class="mono">@m.Filter</td></tr>
+            }
+        </tbody>
+    </table>
+</div>
+
+@code {
+    private bool _testing, _ok;
+    private string? _result;
+    private Exception? _error;
+
+    private async Task Test()
+    {
+        _testing = true;
+        _result = null;
+        _error = null;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            await Tokens.GetAccessTokenAsync(forceRefresh: true);
+            var tokenMs = sw.ElapsedMilliseconds;
+            var page = await Client.QueryPageAsync(QueryFactory.Ping(), 1, 0);
+            _ok = true;
+            _result = $"Connected. Token in {tokenMs} ms, query in {sw.ElapsedMilliseconds - tokenMs} ms. " +
+                      $"{page.Rows.FirstOrDefault()?.Long("cnt") ?? 0} subsidiaries visible to the role.";
+        }
+        catch (Exception ex)
+        {
+            _ok = false;
+            _error = ex;
+        }
+        finally
+        {
+            _testing = false;
+        }
+    }
+
+    private static string Mask(string v) => string.IsNullOrEmpty(v) ? "—" : v.Length <= 8 ? new string('•', v.Length) : v[..4] + "••••" + v[^4..];
+    private static string Or(string v) => string.IsNullOrWhiteSpace(v) ? "—" : v;
+}

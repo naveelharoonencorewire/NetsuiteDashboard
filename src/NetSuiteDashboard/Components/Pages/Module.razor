@@ -1,0 +1,227 @@
+@page "/m/{Key}"
+@inherits DashboardPage
+
+<PageTitle>@(_module?.Title ?? "Module") · NetSuite Dashboard</PageTitle>
+
+@if (_module is null)
+{
+    <h1>Unknown module</h1>
+    <p class="muted">No module is configured with the key “@Key”.</p>
+    return;
+}
+
+<div class="page-head">
+    <div>
+        <h1>@_module.Title</h1>
+        <div class="muted small">@_module.Group@(string.IsNullOrEmpty(_module.Description) ? "" : " · " + _module.Description)</div>
+    </div>
+    <a class="btn" href="@ExportUrl" target="_blank" rel="noopener">⇩ Export CSV</a>
+</div>
+
+<FilterBar Statuses="_statuses" Status="@_status" StatusChanged="OnStatus" Search="@_search" SearchChanged="OnSearch" />
+<ErrorPanel Error="Error" />
+
+<div class="grid grid-kpi">
+    <KpiCard Label="Records" Loading="Loading" Value="@Fmt.Number(_summary.Count)" />
+    @if (_module.HasAmount)
+    {
+        <KpiCard Label="Amount (base currency)" Loading="Loading" Value="@Fmt.Compact(_summary.Amount)" Title="@Fmt.Money(_summary.Amount)" />
+        <KpiCard Label="Average per record" Loading="Loading" Value="@Fmt.Compact(_summary.Count == 0 ? 0 : _summary.Amount / _summary.Count)" />
+    }
+    @if (_module.HasOpenBalance)
+    {
+        <KpiCard Label="@(_module.OpenAmountField.Contains("unused") ? "Unapplied" : "Open balance")" Loading="Loading"
+                 Value="@Fmt.Compact(_summary.OpenAmount)" Title="@Fmt.Money(_summary.OpenAmount)"
+                 Sub="@(_summary.Amount == 0 ? null : $"{Fmt.Percent(_summary.OpenAmount, _summary.Amount)} of amount")" />
+    }
+</div>
+
+<div class="grid grid-2" style="margin-top:1rem">
+    <div class="card">
+        <h2>By month</h2>
+        @if (Loading) { <div class="skeleton" style="height:260px"></div> }
+        else if (_trend.Count == 0) { <div class="muted">No records in this range.</div> }
+        else
+        {
+            <Chart Height="260" Labels="@_trend.Select(t => Fmt.Month(t.Period)).ToList()" Money="_module.HasAmount"
+                   Series="@([new ChartSeries(_module.HasAmount ? "Amount" : "Records",
+                              _trend.Select(t => _module.HasAmount ? t.Amount : t.Count).ToList(), _trend.Select(t => t.Count).ToList())])" />
+        }
+    </div>
+    <div class="card">
+        <h2>By status</h2>
+        @if (Loading) { <div class="skeleton" style="height:260px"></div> }
+        else if (_statuses.Count == 0) { <div class="muted">No records in this range.</div> }
+        else
+        {
+            <Chart Height="260" Horizontal="true" Money="false" Labels="@_statuses.Select(s => s.Name).ToList()"
+                   Series="@([new ChartSeries("Records", _statuses.Select(s => (decimal)s.Count).ToList())])" />
+        }
+    </div>
+</div>
+
+@if (_module.Counterparty != CounterpartyKind.None && _module.HasAmount)
+{
+    <div class="card" style="margin-top:1rem">
+        <h2>Top 10 @CounterpartyPlural</h2>
+        @if (Loading) { <div class="skeleton" style="height:300px"></div> }
+        else if (_top.Count == 0) { <div class="muted">No records in this range.</div> }
+        else
+        {
+            <Chart Height="300" Horizontal="true" Labels="@_top.Select(t => t.Name).ToList()"
+                   Series="@([new ChartSeries("Amount", _top.Select(t => t.Amount).ToList(), _top.Select(t => t.Count).ToList())])" />
+        }
+    </div>
+}
+
+<div class="card" style="margin-top:1rem">
+    <h2>Records</h2>
+    <div class="table-wrap">
+        <table class="data">
+            <thead>
+                <tr>
+                    <th class="sortable" @onclick="() => SortBy(SortColumn.Number)">Number @Arrow(SortColumn.Number)</th>
+                    <th class="sortable" @onclick="() => SortBy(SortColumn.Date)">Date @Arrow(SortColumn.Date)</th>
+                    @if (_module.Counterparty != CounterpartyKind.None)
+                    {
+                        <th class="sortable" @onclick="() => SortBy(SortColumn.Counterparty)">@CounterpartySingular @Arrow(SortColumn.Counterparty)</th>
+                    }
+                    <th class="sortable" @onclick="() => SortBy(SortColumn.Status)">Status @Arrow(SortColumn.Status)</th>
+                    <th>Subsidiary</th>
+                    @if (_module.HasAmount)
+                    {
+                        <th class="sortable num" @onclick="() => SortBy(SortColumn.Amount)">Amount @Arrow(SortColumn.Amount)</th>
+                    }
+                    @if (_module.HasOpenBalance) { <th class="num">Open</th> }
+                    @if (_module.HasDueDate) { <th>Due</th> }
+                    <th>Ref / Memo</th>
+                </tr>
+            </thead>
+            <tbody>
+                @if (_list is null)
+                {
+                    @if (Loading || Error is null) { <tr><td colspan="9"><div class="skeleton"></div></td></tr> }
+                }
+                else
+                {
+                    @foreach (var r in _list.Items)
+                    {
+                        <tr>
+                            <td><a href="@($"t/{r.Id}")">@(string.IsNullOrEmpty(r.Number) ? $"#{r.Id}" : r.Number)</a></td>
+                            <td style="white-space:nowrap">@Fmt.Date(r.Date)</td>
+                            @if (_module.Counterparty != CounterpartyKind.None) { <td>@r.Counterparty</td> }
+                            <td><span class="badge">@r.Status</span></td>
+                            <td class="small">@r.Subsidiary</td>
+                            @if (_module.HasAmount) { <td class="num">@Fmt.Money(r.Amount) <span class="muted small">@r.Currency</span></td> }
+                            @if (_module.HasOpenBalance) { <td class="num">@(r.OpenAmount == 0 ? "—" : Fmt.Money(r.OpenAmount))</td> }
+                            @if (_module.HasDueDate)
+                            {
+                                var overdue = r.OpenAmount > 0 && r.DueDate < DateOnly.FromDateTime(DateTime.Today);
+                                <td style="white-space:nowrap">@Fmt.Date(r.DueDate) @if (overdue) { <span class="badge warn">Overdue</span> }</td>
+                            }
+                            <td class="small muted">@JoinRef(r)</td>
+                        </tr>
+                    }
+                }
+            </tbody>
+        </table>
+    </div>
+    @if (_list is not null)
+    {
+        <Pager Page="_page" PageSize="_list.PageSize" Total="_list.Total" PageChanged="OnPage" />
+    }
+</div>
+
+@code {
+    [Parameter] public string Key { get; set; } = "";
+
+    private const int PageSize = 50;
+    private ModuleDefinition? _module;
+    private string? _loadedKey;
+    private string? _status, _search;
+    private int _page;
+    private SortColumn _sort = SortColumn.Date;
+    private bool _desc = true;
+
+    private ModuleSummary _summary = new("", 0, 0, 0);
+    private IReadOnlyList<StatusSlice> _statuses = [];
+    private IReadOnlyList<TrendPoint> _trend = [];
+    private IReadOnlyList<CounterpartyTotal> _top = [];
+    private PagedResult<TransactionRow>? _list;
+
+    private DashboardFilter Filter => State.Filter with { Status = _status, Search = _search };
+
+    protected override Task OnParametersSetAsync()
+    {
+        _module = Svc.Catalog.Find(Key);
+        if (_loadedKey != Key)
+        {
+            _loadedKey = Key;
+            _status = _search = null;
+            _page = 0;
+            _sort = SortColumn.Date;
+            _desc = true;
+        }
+        return _module is null ? Task.CompletedTask : ReloadAsync();
+    }
+
+    protected override async Task LoadAsync(CancellationToken ct)
+    {
+        if (_module is null) return;
+        _list = null;
+        var f = Filter;
+        var summary = Svc.GetSummaryAsync(_module, f, ct);
+        var statuses = Svc.GetStatusesAsync(_module, f, ct);
+        var trend = Svc.GetTrendAsync(_module, f, ct);
+        var top = Svc.GetTopCounterpartiesAsync(_module, f, 10, ct);
+        var list = Svc.GetListAsync(_module, new ListRequest(f, _page, PageSize, _sort, _desc), ct);
+        await Task.WhenAll(summary, statuses, trend, top, list);
+        (_summary, _statuses, _trend, _top, _list) = (summary.Result, statuses.Result, trend.Result, top.Result, list.Result);
+    }
+
+    /// <summary>Paging and sorting only reload the table.</summary>
+    private async Task ReloadListAsync()
+    {
+        if (_module is null) return;
+        _list = null;
+        StateHasChanged();
+        _list = await Svc.GetListAsync(_module, new ListRequest(Filter, _page, PageSize, _sort, _desc));
+    }
+
+    private Task OnStatus(string? s) { _status = s; _page = 0; return ReloadAsync(); }
+    private Task OnSearch(string? s) { _search = s; _page = 0; return ReloadAsync(); }
+    private Task OnPage(int p) { _page = p; return ReloadListAsync(); }
+
+    private Task SortBy(SortColumn c)
+    {
+        _desc = _sort == c ? !_desc : c is SortColumn.Date or SortColumn.Amount;
+        _sort = c;
+        _page = 0;
+        return ReloadListAsync();
+    }
+
+    private string Arrow(SortColumn c) => _sort != c ? "" : _desc ? "↓" : "↑";
+
+    private string CounterpartySingular => _module?.Counterparty switch
+    {
+        CounterpartyKind.Vendor => "Vendor", CounterpartyKind.Employee => "Employee", _ => "Customer",
+    };
+
+    private string CounterpartyPlural => CounterpartySingular.ToLowerInvariant() + "s";
+
+    private static string JoinRef(TransactionRow r) =>
+        string.Join(" · ", new[] { r.OtherRef, r.Memo }.Where(s => !string.IsNullOrWhiteSpace(s)));
+
+    private string ExportUrl
+    {
+        get
+        {
+            var f = Filter;
+            var qs = new List<string> { $"from={f.From:yyyy-MM-dd}", $"to={f.To:yyyy-MM-dd}" };
+            if (f.SubsidiaryId is int s) qs.Add($"subsidiary={s}");
+            if (!string.IsNullOrEmpty(f.Status)) qs.Add($"status={Uri.EscapeDataString(f.Status)}");
+            if (!string.IsNullOrEmpty(f.Search)) qs.Add($"search={Uri.EscapeDataString(f.Search)}");
+            return $"export/{Key}.csv?{string.Join('&', qs)}";
+        }
+    }
+}

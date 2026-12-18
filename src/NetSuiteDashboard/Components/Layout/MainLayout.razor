@@ -1,0 +1,49 @@
+@inherits LayoutComponentBase
+@inject CachedQueryService Cache
+@inject FilterState State
+@inject IOptionsMonitor<NetSuiteOptions> Options
+
+<div class="shell">
+    <aside class="sidebar">
+        <div class="brand"><span class="brand-mark">NS</span> NetSuite Dashboard</div>
+        <NavMenu />
+    </aside>
+    <div class="main">
+        <header class="topbar">
+            <div class="small muted">
+                @if (string.IsNullOrWhiteSpace(Options.CurrentValue.AccountId))
+                {
+                    <span>Not connected — set NetSuite settings, then see <a href="connection">Connection</a>.</span>
+                }
+                else
+                {
+                    <span>Account <b>@Options.CurrentValue.AccountId</b> · data cached up to @Options.CurrentValue.CacheMinutes min</span>
+                }
+            </div>
+            <button class="btn" title="Discard cached results and reload from NetSuite" @onclick="Refresh">↻ Refresh data</button>
+        </header>
+        <main class="content">
+            <ErrorBoundary @ref="_boundary">
+                <ChildContent>@Body</ChildContent>
+                <ErrorContent Context="ex">
+                    <ErrorPanel Error="ex" />
+                    <button class="btn" @onclick="Recover">Try again</button>
+                </ErrorContent>
+            </ErrorBoundary>
+        </main>
+    </div>
+</div>
+
+@code {
+    private ErrorBoundary? _boundary;
+
+    protected override void OnParametersSet() => _boundary?.Recover();
+
+    private void Recover() => _boundary?.Recover();
+
+    private void Refresh()
+    {
+        Cache.ClearAll();
+        State.NotifyRefresh();
+    }
+}

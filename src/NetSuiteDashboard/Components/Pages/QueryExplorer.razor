@@ -1,0 +1,82 @@
+@page "/query"
+@inject SuiteQlClient Client
+@inject IOptionsMonitor<NetSuiteOptions> Options
+
+<PageTitle>Query Explorer · NetSuite Dashboard</PageTitle>
+
+<h1>Query Explorer</h1>
+
+@if (!Options.CurrentValue.EnableQueryExplorer)
+{
+    <div class="alert alert-info">The query explorer is turned off. Set <code>NetSuite:EnableQueryExplorer</code> to <code>true</code> to use it.</div>
+    return;
+}
+
+<p class="muted small">Run read-only SuiteQL against NetSuite, e.g. to try a filter before adding a module in appsettings. Results are not cached. Showing at most 1,000 rows.</p>
+
+<div class="card">
+    <textarea @bind="_sql" rows="8" style="width:100%" class="mono" spellcheck="false"></textarea>
+    <div style="display:flex;gap:.5rem;margin-top:.5rem;align-items:center">
+        <button class="btn btn-primary" disabled="@_running" @onclick="Run">@(_running ? "Running…" : "Run query")</button>
+        @if (_page is not null)
+        {
+            <span class="muted small">@Fmt.Number(_page.Rows.Count) of @Fmt.Number(_page.TotalResults) rows · @_elapsedMs ms</span>
+        }
+    </div>
+</div>
+
+<div style="margin-top:1rem"><ErrorPanel Error="_error" ShowSql="false" /></div>
+
+@if (_page is not null && _page.Rows.Count > 0)
+{
+    var cols = _page.Rows[0].Values.Keys.ToList();
+    <div class="card">
+        <div class="table-wrap">
+            <table class="data">
+                <thead><tr>@foreach (var c in cols) { <th>@c</th> }</tr></thead>
+                <tbody>
+                    @foreach (var r in _page.Rows)
+                    {
+                        <tr>@foreach (var c in cols) { <td class="small">@r[c]</td> }</tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+}
+
+@code {
+    private string _sql =
+        "SELECT t.type, BUILTIN.DF(t.customform) AS form, COUNT(t.id) AS cnt\n" +
+        "FROM transaction t\n" +
+        "WHERE t.trandate >= ADD_MONTHS(TRUNC(SYSDATE), -3)\n" +
+        "GROUP BY t.type, BUILTIN.DF(t.customform)\n" +
+        "ORDER BY cnt DESC";
+    private SuiteQlPage? _page;
+    private Exception? _error;
+    private bool _running;
+    private long _elapsedMs;
+
+    private async Task Run()
+    {
+        _running = true;
+        _error = null;
+        _page = null;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            if (!_sql.TrimStart().StartsWith("SELECT", StringComparison.OrdinalIgnoreCase))
+                throw new NetSuiteException("Only SELECT statements are supported.");
+            _page = await Client.QueryPageAsync(_sql.Trim().TrimEnd(';'), SuiteQlClient.MaxPageSize, 0);
+        }
+        catch (Exception ex)
+        {
+            _error = ex;
+        }
+        finally
+        {
+            _elapsedMs = sw.ElapsedMilliseconds;
+            _running = false;
+        }
+    }
+}

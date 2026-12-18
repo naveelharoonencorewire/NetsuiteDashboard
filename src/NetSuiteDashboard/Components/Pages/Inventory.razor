@@ -1,0 +1,151 @@
+@page "/inventory"
+@inherits DashboardPage
+
+<PageTitle>Items &amp; Stock · NetSuite Dashboard</PageTitle>
+
+<div class="page-head">
+    <div>
+        <h1>Items &amp; Stock</h1>
+        <div class="muted small">Current quantities and on-hand value by location (active items only)</div>
+    </div>
+</div>
+
+<div class="filters">
+    <select value="@(_filter.LocationId?.ToString() ?? "")" @onchange="OnLocation" aria-label="Location">
+        <option value="">All locations</option>
+        @foreach (var l in _locations) { <option value="@l.Id">@l.Name</option> }
+    </select>
+    <input type="search" placeholder="Item name or number" value="@_filter.Search" style="min-width:240px" @onchange="OnSearch" aria-label="Search items" />
+    <label class="small" style="display:flex;align-items:center;gap:.35rem">
+        <input type="checkbox" checked="@_filter.LowStockOnly" @onchange="OnLowStock" /> At or below reorder point
+    </label>
+</div>
+
+<ErrorPanel Error="Error" />
+
+<div class="grid grid-kpi">
+    <KpiCard Label="On-hand value" Loading="Loading" Value="@Fmt.Compact(_byLocation.Sum(l => l.Value))" Title="@Fmt.Money(_byLocation.Sum(l => l.Value))" />
+    <KpiCard Label="Locations with stock" Loading="Loading" Value="@Fmt.Number((long)_byLocation.Count)" />
+    <KpiCard Label="Item-location rows at or below reorder point" Loading="Loading" Value="@Fmt.Number(_lowStock)" />
+    <KpiCard Label="Active items" Loading="Loading" Value="@Fmt.Number(_itemTypes.Sum(t => t.Count))" />
+</div>
+
+<div class="grid grid-2" style="margin-top:1rem">
+    <div class="card">
+        <h2>On-hand value by location (top 12)</h2>
+        @if (Loading) { <div class="skeleton" style="height:320px"></div> }
+        else if (_byLocation.Count == 0) { <div class="muted">No stock.</div> }
+        else
+        {
+            var top = _byLocation.Take(12).ToList();
+            <Chart Height="320" Horizontal="true" Labels="@top.Select(l => l.Location).ToList()"
+                   Series="@([new ChartSeries("On-hand value", top.Select(l => l.Value).ToList(), top.Select(l => l.Items).ToList())])" />
+        }
+    </div>
+    <div class="card">
+        <h2>Active items by type</h2>
+        @if (Loading) { <div class="skeleton" style="height:320px"></div> }
+        else if (_itemTypes.Count == 0) { <div class="muted">No items.</div> }
+        else
+        {
+            <Chart Height="320" Horizontal="true" Money="false" Labels="@_itemTypes.Select(t => t.Name).ToList()"
+                   Series="@([new ChartSeries("Items", _itemTypes.Select(t => (decimal)t.Count).ToList())])" />
+        }
+    </div>
+</div>
+
+<div class="card" style="margin-top:1rem">
+    <h2>Stock by item and location</h2>
+    <div class="table-wrap">
+        <table class="data">
+            <thead>
+                <tr><th>Item</th><th>Type</th><th>Location</th><th class="num">On hand</th><th class="num">Available</th>
+                    <th class="num">Committed</th><th class="num">On order</th><th class="num">Reorder pt</th><th class="num">Value</th></tr>
+            </thead>
+            <tbody>
+                @if (_stock is null)
+                {
+                    @if (Loading || Error is null) { <tr><td colspan="9"><div class="skeleton"></div></td></tr> }
+                }
+                else
+                {
+                    @foreach (var s in _stock.Items)
+                    {
+                        var low = s.ReorderPoint is decimal rp && s.Available <= rp;
+                        <tr>
+                            <td><div>@s.ItemCode</div><div class="small muted">@s.Name</div></td>
+                            <td class="small">@s.ItemType</td>
+                            <td class="small">@s.Location</td>
+                            <td class="num">@Fmt.Number(s.OnHand)</td>
+                            <td class="num">@Fmt.Number(s.Available) @if (low) { <span class="badge warn">Low</span> }</td>
+                            <td class="num">@Fmt.Number(s.Committed)</td>
+                            <td class="num">@Fmt.Number(s.OnOrder)</td>
+                            <td class="num">@(s.ReorderPoint is decimal r ? Fmt.Number(r) : "")</td>
+                            <td class="num">@Fmt.Money(s.Value)</td>
+                        </tr>
+                    }
+                }
+            </tbody>
+        </table>
+    </div>
+    @if (_stock is not null)
+    {
+        <Pager Page="_filter.Page" PageSize="_stock.PageSize" Total="_stock.Total" PageChanged="OnPage" />
+    }
+</div>
+
+@code {
+    private InventoryFilter _filter = new();
+    private IReadOnlyList<LookupItem> _locations = [];
+    private IReadOnlyList<LocationStock> _byLocation = [];
+    private IReadOnlyList<(string Name, long Count)> _itemTypes = [];
+    private long _lowStock;
+    private PagedResult<StockRow>? _stock;
+
+    protected override bool UsesSharedFilter => false;
+
+    // Summary queries are cached, so reloading them with the table costs nothing until Refresh.
+    protected override async Task LoadAsync(CancellationToken ct)
+    {
+        _stock = null;
+        var stock = Svc.GetStockAsync(_filter, ct);
+        var locations = Svc.GetLocationsAsync(ct);
+        var byLoc = Svc.GetStockByLocationAsync(ct);
+        var low = Svc.GetLowStockCountAsync(ct);
+        var types = Svc.GetItemTypeCountsAsync(ct);
+        await Task.WhenAll(stock, locations, byLoc, low, types);
+        (_stock, _locations, _byLocation, _lowStock, _itemTypes) = (stock.Result, locations.Result, byLoc.Result, low.Result, types.Result);
+    }
+
+    private async Task ReloadStockAsync()
+    {
+        _stock = null;
+        StateHasChanged();
+        _stock = await Svc.GetStockAsync(_filter);
+    }
+
+    private Task OnLocation(ChangeEventArgs e)
+    {
+        _filter = _filter with { LocationId = long.TryParse(e.Value?.ToString(), out var id) ? id : null, Page = 0 };
+        return ReloadStockAsync();
+    }
+
+    private Task OnSearch(ChangeEventArgs e)
+    {
+        var s = e.Value?.ToString();
+        _filter = _filter with { Search = string.IsNullOrWhiteSpace(s) ? null : s.Trim(), Page = 0 };
+        return ReloadStockAsync();
+    }
+
+    private Task OnLowStock(ChangeEventArgs e)
+    {
+        _filter = _filter with { LowStockOnly = e.Value is true, Page = 0 };
+        return ReloadStockAsync();
+    }
+
+    private Task OnPage(int p)
+    {
+        _filter = _filter with { Page = p };
+        return ReloadStockAsync();
+    }
+}
